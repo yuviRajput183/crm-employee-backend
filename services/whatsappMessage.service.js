@@ -30,7 +30,7 @@ class WhatsAppMessageService {
                             type: "body",
                             parameters: templateParams.map(param => ({
                                 type: "text",
-                                text: param ? String(param) : "N/A"
+                                text: param !== undefined && param !== null && param !== "" ? String(param) : "N/A"
                             }))
                         }
                     ]
@@ -118,10 +118,15 @@ class WhatsAppMessageService {
      */
     async sendPayoutReleaseUlsplMessage(mobileNumbers, data) {
         const { name, caseName, disbursalAmount, grossPayout, tdsAmount, netAmount, utrNo, txnDate } = data;
+        // Transaction Amount (Net) is Gross Payout minus TDS Amount (excluding GST)
+        const computedNetAmount =
+            grossPayout !== undefined
+                ? Number(((Number(grossPayout) || 0) - (Number(tdsAmount) || 0)).toFixed(2))
+                : netAmount;
         const numbers = Array.isArray(mobileNumbers) ? mobileNumbers : [mobileNumbers];
         for (const mobileNumber of numbers) {
             if (mobileNumber) {
-                await this.sendWhatsAppMessage(mobileNumber, 'payout_release_ulspl', [name, caseName, disbursalAmount, grossPayout, tdsAmount, netAmount, utrNo, txnDate]);
+                await this.sendWhatsAppMessage(mobileNumber, 'payout_release_ulspl', [name, caseName, disbursalAmount, grossPayout, tdsAmount, computedNetAmount, utrNo, txnDate]);
             }
         }
         return true;

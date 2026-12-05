@@ -174,13 +174,16 @@ class PayablesService {
         if (employee && employee.mobile) messageNumbers.push(employee.mobile);
 
         if (messageNumbers.length > 0) {
+          const grossPayout = payout.payoutAmount || 0;
+          const tdsAmount = payout.tdsAmount || 0;
+          const netAmount = Number((grossPayout - tdsAmount).toFixed(2));
           const messageData = {
             name: advisor ? advisor.name : "Advisor",
             caseName: lead ? lead.clientName : "N/A",
             disbursalAmount: payout.disbursalAmount || 0,
-            grossPayout: payout.payoutAmount || 0,
-            tdsAmount: payout.tdsAmount || 0,
-            netAmount: payout.netPayableAmount || 0,
+            grossPayout,
+            tdsAmount,
+            netAmount,
             utrNo: refNo || "N/A",
             txnDate: paidDate ? new Date(paidDate).toLocaleDateString() : new Date().toLocaleDateString()
           };
