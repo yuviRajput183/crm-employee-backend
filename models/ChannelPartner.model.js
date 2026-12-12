@@ -132,6 +132,10 @@ const channelPartnerSchema = new mongoose.Schema(
         approvedAt: { type: Date },
 
         status: { type: String, enum: ["pending", "pending_approval", "active", "inactive"], default: "pending" },
+        registrationSource: { type: String, enum: ["MANUAL", "INVITATION_LINK"], default: "MANUAL" },
+        invitationId: { type: mongoose.Schema.Types.ObjectId, ref: "ChannelPartnerInvitation", default: null },
+        invitedBy: { type: mongoose.Schema.Types.ObjectId, ref: "Employee", default: null },
+        registrationCompletedAt: { type: Date, default: null },
         agreement: {
             generated: { type: Boolean, default: false },
             generatedAt: { type: Date },

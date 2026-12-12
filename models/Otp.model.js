@@ -7,6 +7,11 @@ const OtpSchema = new mongoose.Schema(
             type: mongoose.Schema.Types.ObjectId,
             ref: "ChannelPartner",
         },
+        // For invitation-based registration OTPs before ChannelPartner creation
+        registrationSessionId: {
+            type: mongoose.Schema.Types.ObjectId,
+            ref: "ChannelPartnerRegistrationSession",
+        },
         // For login OTPs — references the User record
         loginUserId: {
             type: mongoose.Schema.Types.ObjectId,

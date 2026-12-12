@@ -13,13 +13,24 @@ class OtpService {
         return crypto.createHash("sha256").update(otp).digest("hex");
     }
 
-    async createOtp(channelPartnerId, channel, purpose, target, validityMinutes = 10, cooldownMinutes = 1) {
+    _buildOwnerFilter(owner) {
+        if (owner && typeof owner === "object" && ("channelPartnerId" in owner || "registrationSessionId" in owner)) {
+            const filter = {};
+            if (owner.channelPartnerId) filter.channelPartnerId = owner.channelPartnerId;
+            if (owner.registrationSessionId) filter.registrationSessionId = owner.registrationSessionId;
+            return filter;
+        }
+        return { channelPartnerId: owner };
+    }
+
+    async createOtp(owner, channel, purpose, target, validityMinutes = 10, cooldownMinutes = 1) {
         // Generate new OTP
         const otp = this.generateOtp();
         const otpHash = this.hashOtp(otp);
+        const ownerFilter = this._buildOwnerFilter(owner);
 
         // Invalidate previous active OTPs for this session/channel/purpose
-        await this.invalidatePreviousOtps(channelPartnerId, channel, purpose);
+        await this.invalidatePreviousOtps(ownerFilter, channel, purpose);
 
         // Calculate expiry
         const expiresAt = new Date();
@@ -30,7 +41,7 @@ class OtpService {
 
         // Store in DB
         await Otp.create({
-            channelPartnerId,
+            ...ownerFilter,
             channel,
             purpose,
             target,
@@ -44,17 +55,19 @@ class OtpService {
         return otp; // Return the plain OTP to be sent via email/whatsapp
     }
 
-    async invalidatePreviousOtps(channelPartnerId, channel, purpose) {
+    async invalidatePreviousOtps(owner, channel, purpose) {
+        const ownerFilter = this._buildOwnerFilter(owner);
         await Otp.updateMany(
-            { channelPartnerId, channel, purpose, expiresAt: { $gt: new Date() } },
+            { ...ownerFilter, channel, purpose, expiresAt: { $gt: new Date() } },
             { $set: { expiresAt: new Date() } } // Set expiry to now to invalidate
         );
     }
 
-    async verifyOtp(channelPartnerId, channel, purpose, target, submittedOtp) {
+    async verifyOtp(owner, channel, purpose, target, submittedOtp) {
+        const ownerFilter = this._buildOwnerFilter(owner);
         // Find latest active OTP
         const otpRecord = await Otp.findOne({
-            channelPartnerId,
+            ...ownerFilter,
             channel,
             purpose,
             target,

@@ -29,6 +29,7 @@ import trancheRoutes from "./routes/tranche.route.js";
 import otpRoutes from "./routes/otp.route.js";
 import channelPartnerRoutes from "./routes/channelPartner.route.js";
 import channelPartnerCodeRoutes from "./routes/channelPartnerCode.route.js";
+import channelPartnerInvitationRoutes from "./routes/channelPartnerInvitation.route.js";
 import esignRoutes from "./routes/esign.routes.js";
 import udyamRoutes from "./routes/udyam.route.js";
 import cibilReportRoutes from "./routes/cibilReport.route.js";
@@ -38,13 +39,32 @@ import reportedBundleRoutes from "./routes/reportedBundle.routes.js";
 const app = express();
 const port = process.env.PORT || 4000;
 const DATABASE_URL = process.env.DATABASE_URL || "";
-connectDB(DATABASE_URL);
 
+if (process.env.NODE_ENV !== "test") {
+  connectDB(DATABASE_URL);
+}
+
+const allowedOrigins = [
+  "http://localhost:5173",
+  ...(process.env.FRONTEND_URL ? process.env.FRONTEND_URL.split(",").map((u) => u.trim()) : []),
+];
 
 app.use(express.json());
-app.use(cors({
-  origin: 'http://localhost:5173',
-  credentials: true
+app.use(cors((req, callback) => {
+  const origin = req.header("Origin");
+  if (!origin || allowedOrigins.includes(origin)) {
+    return callback(null, { origin: true, credentials: true });
+  }
+  try {
+    const originHost = new URL(origin).hostname;
+    const reqHost = (req.get("x-forwarded-host") || req.get("host") || "").split(":")[0];
+    if (originHost && reqHost && originHost === reqHost) {
+      return callback(null, { origin: true, credentials: true });
+    }
+  } catch {
+    // Ignore malformed origin
+  }
+  return callback(null, { origin: false, credentials: true });
 }));
 app.use('/uploads', express.static('uploads'));
 
@@ -75,6 +95,7 @@ app.use('/api/v1/tranches', trancheRoutes);
 app.use('/api/v1/otp', otpRoutes);
 app.use('/api/v1/channel-partners', channelPartnerRoutes);
 app.use('/api/v1/channel-partner-codes', channelPartnerCodeRoutes);
+app.use('/api/v1/channel-partner-invitations', channelPartnerInvitationRoutes);
 app.use('/api/v1/esign', esignRoutes);
 app.use('/api/v1/udyam', udyamRoutes);
 app.use('/api/v1/cibil-reports', cibilReportRoutes);
@@ -87,8 +108,12 @@ app.get("/", (req, res) => {
 
 app.use(errorHandler);
 
-app.listen(port, () => {
-  console.log(`Server is running on port ${port}`);
-});
+if (process.env.NODE_ENV !== "test") {
+  app.listen(port, () => {
+    console.log(`Server is running on port ${port}`);
+  });
+}
+
+export default app;
 
 

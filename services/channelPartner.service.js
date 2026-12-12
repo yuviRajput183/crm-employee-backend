@@ -1,11 +1,49 @@
 import ErrorResponse from "../lib/error.res.js";
 import ChannelPartner from "../models/ChannelPartner.model.js";
+import Counter from "../models/Counter.model.js";
 import surepassService from "./surepass.service.js";
 import fs from "fs";
 import path from "path";
 import { PDFDocument, StandardFonts, rgb } from 'pdf-lib';
 
 class ChannelPartnerService {
+    async generateApplicationNumber(session = null) {
+        const currentYear = new Date().getFullYear();
+        const counterName = `CP_APP_${currentYear}`;
+        const counter = await Counter.findOneAndUpdate(
+            { name: counterName },
+            { $inc: { seq: 1 } },
+            { new: true, upsert: true, ...(session ? { session } : {}) }
+        );
+        return `LSPA-${currentYear}-${String(counter.seq).padStart(6, '0')}`;
+    }
+
+    async createVerifiedChannelPartner({
+        mobile,
+        email,
+        invitationId = null,
+        invitedBy = null,
+        registrationSource = "MANUAL",
+        session = null,
+    }) {
+        const applicationNumber = await this.generateApplicationNumber(session);
+        const doc = new ChannelPartner({
+            mobile,
+            email,
+            mobileVerified: true,
+            emailVerified: true,
+            applicationNumber,
+            applicationStatus: "IN_PROGRESS",
+            currentStage: 3,
+            completedStages: [1, 2],
+            status: "pending",
+            registrationSource,
+            invitationId,
+            invitedBy,
+        });
+        await doc.save(session ? { session } : undefined);
+        return doc;
+    }
     async getAllChannelPartners(req, res, next) {
         const cps = await ChannelPartner.find().sort({ createdAt: -1 });
         return { data: cps };

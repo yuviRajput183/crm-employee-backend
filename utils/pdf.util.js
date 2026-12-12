@@ -1,9 +1,9 @@
-import puppeteer from 'puppeteer';
 import axios from 'axios';
 import fs from 'fs';
 import path from 'path';
 
 export const convertHtmlToPdf = async (htmlUrl, outputPath) => {
+    const { default: puppeteer } = await import('puppeteer');
     let browser;
     try {
         browser = await puppeteer.launch({

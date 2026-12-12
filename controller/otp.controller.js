@@ -1,7 +1,7 @@
 import crypto from "crypto";
 import ChannelPartner from "../models/ChannelPartner.model.js";
 import Otp from "../models/Otp.model.js";
-import Counter from "../models/Counter.model.js";
+import channelPartnerService from "../services/channelPartner.service.js";
 import otpService from "../services/otp.service.js";
 import emailService from "../services/email.service.js";
 import whatsappMessageService from "../services/whatsappMessage.service.js";
@@ -181,14 +181,7 @@ class OtpController {
             if (channel === "mobile") {
                 cp.mobileVerified = true;
                 if (!cp.applicationNumber) {
-                    const currentYear = new Date().getFullYear();
-                    const counterName = `CP_APP_${currentYear}`;
-                    const counter = await Counter.findOneAndUpdate(
-                        { name: counterName },
-                        { $inc: { seq: 1 } },
-                        { new: true, upsert: true }
-                    );
-                    cp.applicationNumber = `LSPA-${currentYear}-${String(counter.seq).padStart(6, '0')}`;
+                    cp.applicationNumber = await channelPartnerService.generateApplicationNumber();
                     cp.applicationStatus = "IN_PROGRESS";
                 }
                 if (cp.currentStage === 1) {
