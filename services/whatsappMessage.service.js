@@ -1,9 +1,48 @@
 import axios from 'axios';
+import moment from 'moment';
 
 class WhatsAppMessageService {
     get apiUrl() { return process.env.WHATSAPP_API_URL || 'YOUR_API_URL_HERE'; }
     get apiKey() { return process.env.WHATSAPP_API_KEY || 'YOUR_API_KEY_HERE'; }
     get wabaNumber() { return process.env.WHATSAPP_WABANUMBER || 'YOUR_WABA_NUMBER_HERE'; }
+
+    /**
+     * Format a date input as DD/MM/YYYY for WhatsApp template parameters.
+     * @param {string|Date|number} dateInput - Raw date value
+     * @returns {string|*} Formatted DD/MM/YYYY string, or original falsy/unparseable value
+     */
+    formatDateDDMMYYYY(dateInput) {
+        if (!dateInput) return dateInput;
+
+        if (dateInput instanceof Date || moment.isMoment(dateInput)) {
+            const parsed = moment(dateInput);
+            return parsed.isValid() ? parsed.format('DD/MM/YYYY') : dateInput;
+        }
+
+        if (typeof dateInput === 'string') {
+            const trimmed = dateInput.trim();
+            if (!trimmed) return dateInput;
+
+            const strictFormats = [
+                moment.ISO_8601,
+                'DD/MM/YYYY',
+                'D/M/YYYY',
+                'DD-MM-YYYY',
+                'D-M-YYYY',
+                'YYYY-MM-DD'
+            ];
+            const parsed = moment(trimmed, strictFormats, true);
+            if (parsed.isValid()) {
+                return parsed.format('DD/MM/YYYY');
+            }
+
+            const fallback = moment(trimmed);
+            return fallback.isValid() ? fallback.format('DD/MM/YYYY') : trimmed;
+        }
+
+        const parsed = moment(dateInput);
+        return parsed.isValid() ? parsed.format('DD/MM/YYYY') : dateInput;
+    }
 
     /**
      * Send a WhatsApp message when a lead or payout state changes
@@ -102,7 +141,7 @@ class WhatsAppMessageService {
      */
     async sendGstPaymentMessage(mobileNumber, data) {
         const { name, month, amount, utrNo, txnDate } = data;
-        return await this.sendWhatsAppMessage(mobileNumber, 'gst_payment', [name, month, amount, utrNo, txnDate]);
+        return await this.sendWhatsAppMessage(mobileNumber, 'gst_payment', [name, month, amount, utrNo, this.formatDateDDMMYYYY(txnDate)]);
     }
 
     /**
@@ -119,10 +158,11 @@ class WhatsAppMessageService {
      */
     async sendPayoutReleaseUlsplMessage(mobileNumbers, data) {
         const { name, caseName, disbursalAmount, grossPayout, tdsAmount, netAmount, utrNo, txnDate } = data;
+        const formattedTxnDate = this.formatDateDDMMYYYY(txnDate);
         const numbers = Array.isArray(mobileNumbers) ? mobileNumbers : [mobileNumbers];
         for (const mobileNumber of numbers) {
             if (mobileNumber) {
-                await this.sendWhatsAppMessage(mobileNumber, 'payout_release_ulspl', [name, caseName, disbursalAmount, grossPayout, tdsAmount, netAmount, utrNo, txnDate]);
+                await this.sendWhatsAppMessage(mobileNumber, 'payout_release_ulspl', [name, caseName, disbursalAmount, grossPayout, tdsAmount, netAmount, utrNo, formattedTxnDate]);
             }
         }
         return true;
@@ -143,7 +183,7 @@ class WhatsAppMessageService {
      */
     async sendPayoutReleasedMessage(mobileNumber, data) {
         const { name, caseName, amount, payoutPercent, txnDate } = data;
-        return await this.sendWhatsAppMessage(mobileNumber, 'payout_released', [name, caseName, amount, payoutPercent, txnDate]);
+        return await this.sendWhatsAppMessage(mobileNumber, 'payout_released', [name, caseName, amount, payoutPercent, this.formatDateDDMMYYYY(txnDate)]);
     }
 
     /**

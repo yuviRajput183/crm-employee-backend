@@ -182,7 +182,7 @@ class PayablesService {
             tdsAmount: payout.tdsAmount || 0,
             netAmount: payout.netPayableAmount || 0,
             utrNo: refNo || "N/A",
-            txnDate: paidDate ? new Date(paidDate).toLocaleDateString() : new Date().toLocaleDateString()
+            txnDate: whatsappMessageService.formatDateDDMMYYYY(paidDate || new Date())
           };
           whatsappMessageService.sendPayoutReleaseUlsplMessage(messageNumbers, messageData).catch(err => {
             console.error("Error sending WhatsApp message for Payout Release:", err);
