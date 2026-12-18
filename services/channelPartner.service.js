@@ -60,7 +60,7 @@ class ChannelPartnerService {
 
     async verifyPan(req, res, next) {
         const { channelPartnerId } = req.params;
-        let { pan, isAuthPan } = req.body;
+        let { pan, name, dob, isAuthPan } = req.body;
 
         if (!pan || typeof pan !== 'string') {
             return next(ErrorResponse.badRequest("Please enter a valid PAN number."));
@@ -68,6 +68,8 @@ class ChannelPartnerService {
 
         // Clean spaces and normalize
         pan = pan.replace(/\s+/g, '').toUpperCase();
+        name = typeof name === 'string' ? name.trim() : '';
+        dob = typeof dob === 'string' ? dob.trim() : '';
         
         const panRegex = /^[A-Z]{5}[0-9]{4}[A-Z]{1}$/;
         if (!panRegex.test(pan)) {
@@ -128,10 +130,22 @@ class ChannelPartnerService {
             }
         }
 
-        // Call Surepass API
+        // Validate required name and DOB for pan-adv-v3 verification
+        if (!name) {
+            return next(ErrorResponse.badRequest("Please enter the name as on PAN."));
+        }
+        if (!dob) {
+            return next(ErrorResponse.badRequest(isAuthPan ? "Please enter the date of birth as on PAN." : "Please enter the date of birth / incorporation as on PAN."));
+        }
+        const dobRegex = /^\d{4}-\d{2}-\d{2}$/;
+        if (!dobRegex.test(dob) || isNaN(new Date(dob).valueOf())) {
+            return next(ErrorResponse.badRequest("Please enter a valid date in YYYY-MM-DD format."));
+        }
+
+        // Call Surepass pan-adv-v3 API
         let surepassResponse;
         try {
-            surepassResponse = await surepassService.verifyPanComprehensive(pan);
+            surepassResponse = await surepassService.verifyPanAdvV3(pan, name, dob);
         } catch (error) {
             console.error("External PAN API error:", error);
             return next(ErrorResponse.internalServer("PAN verification service is temporarily unavailable. Please try again later."));
@@ -142,38 +156,80 @@ class ChannelPartnerService {
         }
 
         const panData = surepassResponse.data;
-        const category = (panData.category || '').toUpperCase();
-        const isPerson = category === "PERSON" || category === "INDIVIDUAL";
-        
-        // Aadhaar linkage logic
-        const aadhaarLinked = panData.aadhaar_linked === true;
+
+        // Derive category from 4th character of PAN (pan-adv-v3 does not return category)
+        const PAN_CATEGORY_MAP = {
+            P: "PERSON",
+            C: "COMPANY",
+            H: "HUF",
+            F: "FIRM",
+            A: "AOP",
+            T: "TRUST",
+            B: "BOI",
+            L: "LOCAL AUTHORITY",
+            J: "ARTIFICIAL JURIDICAL PERSON",
+            G: "GOVERNMENT"
+        };
+        const category = PAN_CATEGORY_MAP[pan[3]] || "";
+        const isPerson = category === "PERSON";
+
+        // Validate pan-adv-v3 status fields
+        const panStatus = (panData.pan_status || "").trim();
+        if (panStatus.toUpperCase() !== "EXISTING AND VALID") {
+            return next(ErrorResponse.badRequest(`PAN is not valid. Status: ${panStatus || "UNKNOWN"}.`));
+        }
+
+        const nameStatus = (panData.name_status || "").trim();
+        if (name && nameStatus.toUpperCase() !== "MATCHING") {
+            return next(ErrorResponse.badRequest("The entered name does not match PAN records. Please check and try again."));
+        }
+
+        const dobStatus = (panData.dob_status || "").trim();
+        if (dob && dobStatus.toUpperCase() !== "MATCHING") {
+            return next(ErrorResponse.badRequest("The entered date of birth does not match PAN records. Please check and try again."));
+        }
+
+        // Aadhaar linkage logic from aadhaar_seeding_status
+        const aadhaarSeedingStatus = (panData.aadhaar_seeding_status || "").trim();
+        const aadhaarLinked = aadhaarSeedingStatus.toUpperCase() === "OPERATIVE PAN";
         
         if (isPerson && !aadhaarLinked) {
             return next(ErrorResponse.badRequest("As per Income Tax Act, 2025 linkage of Aadhaar and PAN is mandatory for all financial transactions, we request you to link your Aadhaar and PAN first and than proceed for the onboarding process. Sorry for the inconvenience caused."));
         }
 
-        // Normalize Date of Birth if possible (Surepass might return DD/MM/YYYY)
+        // Normalize Date of Birth (pan-adv-v3 returns YYYY-MM-DD; handle DD/MM/YYYY fallback)
         let parsedDob = null;
         if (panData.dob) {
             const parts = panData.dob.split('/');
             if (parts.length === 3) {
-                 // Assume DD/MM/YYYY
-                 parsedDob = new Date(`${parts[2]}-${parts[1]}-${parts[0]}`);
+                parsedDob = new Date(`${parts[2]}-${parts[1]}-${parts[0]}`);
             } else {
-                 parsedDob = new Date(panData.dob);
+                parsedDob = new Date(panData.dob);
             }
         }
 
+        // Split name into first, middle, last parts
+        const fullName = (panData.name || name || "").trim();
+        const nameParts = fullName ? fullName.split(/\s+/) : [];
+        const firstName = nameParts[0] || "";
+        const lastName = nameParts.length > 1 ? nameParts[nameParts.length - 1] : "";
+        const middleName = nameParts.length > 2 ? nameParts.slice(1, -1).join(" ") : "";
+
         const panDetails = {
-            firstName: (panData.full_name_split && panData.full_name_split[0]) || '',
-            middleName: (panData.full_name_split && panData.full_name_split[1]) || '',
-            lastName: (panData.full_name_split && panData.full_name_split[2]) || '',
-            fullName: panData.full_name || '',
-            gender: panData.gender || '',
+            firstName,
+            middleName,
+            lastName,
+            fullName,
+            gender: '',
             dateOfBirth: parsedDob && !isNaN(parsedDob.valueOf()) ? parsedDob : null,
-            category: panData.category || '',
-            aadhaarLinked: aadhaarLinked,
-            maskedAadhaar: panData.masked_aadhaar || ''
+            category,
+            aadhaarLinked,
+            maskedAadhaar: '',
+            panStatus,
+            nameStatus,
+            dobStatus,
+            aadhaarSeedingStatus,
+            clientId: panData.client_id || ''
         };
 
         // Update CP

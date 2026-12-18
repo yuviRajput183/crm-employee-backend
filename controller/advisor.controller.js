@@ -142,11 +142,11 @@ export const getAdvisorsForDropdown = async (req, res, next) => {
  */
 export const verifyPan = async (req, res, next) => {
   try {
-    const { pan_number } = req.body;
+    const { pan_number, name, dob } = req.body;
     if (!pan_number) {
         return next(ErrorResponse.badRequest("PAN number is required"));
     }
-    const data = await surepassService.verifyPanComprehensive(pan_number);
+    const data = await surepassService.verifyPanAdvV3(pan_number, name, dob);
     return SuccessResponse.ok(res, "PAN verified successfully", data);
   } catch (error) {
     console.error("verifyPan controller error:", error);

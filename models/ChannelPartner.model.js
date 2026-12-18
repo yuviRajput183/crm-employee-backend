@@ -23,7 +23,12 @@ const channelPartnerSchema = new mongoose.Schema(
             dateOfBirth: Date,
             category: String,
             aadhaarLinked: Boolean,
-            maskedAadhaar: String
+            maskedAadhaar: String,
+            panStatus: String,
+            nameStatus: String,
+            dobStatus: String,
+            aadhaarSeedingStatus: String,
+            clientId: String
         },
         authPan: { type: String, sparse: true },
         authPanVerified: { type: Boolean, default: false },
@@ -37,7 +42,12 @@ const channelPartnerSchema = new mongoose.Schema(
             dateOfBirth: Date,
             category: String,
             aadhaarLinked: Boolean,
-            maskedAadhaar: String
+            maskedAadhaar: String,
+            panStatus: String,
+            nameStatus: String,
+            dobStatus: String,
+            aadhaarSeedingStatus: String,
+            clientId: String
         },
         aadhaar: { type: String, sparse: true },
         aadhaarVerified: { type: Boolean, default: false },

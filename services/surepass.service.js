@@ -7,15 +7,19 @@ class SurepassService {
         this.baseUrl = process.env.SUREPASS_BASE_URL || "https://sandbox.surepass.app";
     }
 
-    async verifyPanComprehensive(panNumber) {
+    async verifyPanAdvV3(panNumber, name, dob) {
         if (!this.apiToken) {
             throw new Error('Surepass API token is not configured in environment variables');
         }
 
         try {
+            const payload = { id_number: panNumber };
+            if (name) payload.name = name;
+            if (dob) payload.dob = dob;
+
             const response = await axios.post(
-                `${this.baseUrl}/api/v1/pan/pan-comprehensive`,
-                { id_number: panNumber },
+                `${this.baseUrl}/api/v1/pan/pan-adv-v3`,
+                payload,
                 {
                     headers: {
                         'Authorization': `Bearer ${this.apiToken}`,
@@ -24,7 +28,7 @@ class SurepassService {
                 }
             );
 
-            console.log("Surepass verifyPanComprehensive response:", JSON.stringify(response.data));
+            console.log("Surepass verifyPanAdvV3 response:", JSON.stringify(response.data));
             return response.data;
         } catch (error) {
             console.error('Surepass verify PAN Error:', error.response?.data || error.message);
