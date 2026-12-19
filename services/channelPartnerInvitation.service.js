@@ -60,7 +60,9 @@ class ChannelPartnerInvitationService {
             if (!baseUrl) {
                 const forwardedHost = req.get("x-forwarded-host") || req.get("host");
                 const forwardedProto = (req.get("x-forwarded-proto") || req.protocol || "http").split(",")[0].trim();
-                const configuredBase = process.env.FRONTEND_URL;
+                const configuredBase = process.env.FRONTEND_URL
+                    ? process.env.FRONTEND_URL.split(",")[0].trim()
+                    : "";
 
                 if (configuredBase && (!isLocalUrl(configuredBase) || !forwardedHost || isLocalUrl(`${forwardedProto}://${forwardedHost}`))) {
                     baseUrl = configuredBase;
@@ -71,7 +73,10 @@ class ChannelPartnerInvitationService {
         }
 
         if (!baseUrl) {
-            baseUrl = process.env.FRONTEND_URL || "http://localhost:5173";
+            const configuredFallback = process.env.FRONTEND_URL
+                ? process.env.FRONTEND_URL.split(",")[0].trim()
+                : "";
+            baseUrl = configuredFallback || "http://localhost:5173";
         }
 
         return `${String(baseUrl).replace(/\/+$/, "")}/cp-register/${rawToken}`;
@@ -92,6 +97,19 @@ class ChannelPartnerInvitationService {
     }
 
     _resolveExpiresAt({ expirationOption, expiresAt }) {
+        const allowedOptions = new Set([
+            "1_day",
+            "7_days",
+            "15_days",
+            "30_days",
+            "no_expiry",
+            "never",
+            "unlimited",
+            "custom",
+        ]);
+        if (expirationOption !== undefined && expirationOption !== null && expirationOption !== "" && !allowedOptions.has(expirationOption)) {
+            throw createHttpError(400, "Invalid expiration option.", "INVALID_EXPIRATION");
+        }
         if (expirationOption === "no_expiry" || expirationOption === "never" || expirationOption === "unlimited") {
             return null;
         }
@@ -459,7 +477,26 @@ class ChannelPartnerInvitationService {
                 throw createHttpError(410, "This invitation link has been revoked by the administrator.", "INVITATION_REVOKED");
             }
         } else {
-            invitation = await this.validateInvitationById(session.invitationId);
+            try {
+                invitation = await this.validateInvitationById(session.invitationId);
+            } catch (err) {
+                if (
+                    ["INVITATION_REVOKED", "INVITATION_EXPIRED", "INVITATION_LIMIT_REACHED"].includes(err?.code) &&
+                    session.status === "IN_PROGRESS"
+                ) {
+                    session.status = "CANCELLED";
+                    await session.save().catch(() => {});
+                    if (session.channelPartnerId) {
+                        await ChannelPartner.deleteOne({
+                            _id: session.channelPartnerId,
+                            registrationSource: "INVITATION_LINK",
+                            registrationCompletedAt: null,
+                            $or: [{ code: { $exists: false } }, { code: null }],
+                        }).catch(() => {});
+                    }
+                }
+                throw err;
+            }
         }
 
         if (session.status === "CANCELLED") {
@@ -612,6 +649,43 @@ class ChannelPartnerInvitationService {
         };
     }
 
+    async _cleanupOrphanedDraftPartnerIfDead(existingCp) {
+        if (
+            !existingCp ||
+            existingCp.registrationSource !== "INVITATION_LINK" ||
+            existingCp.registrationCompletedAt ||
+            existingCp.code ||
+            !existingCp.invitationId
+        ) {
+            return false;
+        }
+
+        const prevInv = await ChannelPartnerInvitation.findById(existingCp.invitationId).select("-tokenHash");
+        let isDead = false;
+        try {
+            this._validateInvitationDocument(prevInv);
+        } catch {
+            isDead = true;
+        }
+
+        if (!isDead) {
+            return false;
+        }
+
+        await ChannelPartnerRegistrationSession.updateMany(
+            { channelPartnerId: existingCp._id, status: "IN_PROGRESS" },
+            { $set: { status: "CANCELLED" } }
+        ).catch(() => {});
+
+        const delResult = await ChannelPartner.deleteOne({
+            _id: existingCp._id,
+            registrationSource: "INVITATION_LINK",
+            registrationCompletedAt: null,
+            $or: [{ code: { $exists: false } }, { code: null }],
+        });
+        return delResult.deletedCount > 0;
+    }
+
     async getPublicStatusByMobile({ session, mobile }) {
         await this.validateInvitationById(session.invitationId);
         const target = String(mobile || "").replace(/[^0-9]/g, "");
@@ -627,7 +701,10 @@ class ChannelPartnerInvitationService {
                 }
                 throw createHttpError(404, "Channel Partner verification not completed yet.");
             }
-            throw createHttpError(409, "This mobile number is already registered with another Channel Partner.");
+            const cleaned = await this._cleanupOrphanedDraftPartnerIfDead(existingCp);
+            if (!cleaned) {
+                throw createHttpError(409, "This mobile number is already registered with another Channel Partner.");
+            }
         }
 
         const priorSession = await ChannelPartnerRegistrationSession.findOne({
@@ -692,10 +769,13 @@ class ChannelPartnerInvitationService {
                         return await this._attachSessionToPartner(session, existingCp);
                     }
                 } else {
-                    throw createHttpError(
-                        409,
-                        "This mobile number is already registered with another Channel Partner."
-                    );
+                    const cleaned = await this._cleanupOrphanedDraftPartnerIfDead(existingCp);
+                    if (!cleaned) {
+                        throw createHttpError(
+                            409,
+                            "This mobile number is already registered with another Channel Partner."
+                        );
+                    }
                 }
             }
 
@@ -749,10 +829,13 @@ class ChannelPartnerInvitationService {
                 if (sameInvitation && samePartner && existingCp.emailVerified) {
                     return await this._attachSessionToPartner(session, existingCp);
                 }
-                throw createHttpError(
-                    409,
-                    "This email address is already associated with another Channel Partner."
-                );
+                const cleaned = await this._cleanupOrphanedDraftPartnerIfDead(existingCp);
+                if (!cleaned) {
+                    throw createHttpError(
+                        409,
+                        "This email address is already associated with another Channel Partner."
+                    );
+                }
             }
 
             session.email = target;
@@ -1086,7 +1169,7 @@ class ChannelPartnerInvitationService {
                     _id: failedCpId,
                     registrationSource: "INVITATION_LINK",
                     registrationCompletedAt: null,
-                    code: { $exists: false },
+                    $or: [{ code: { $exists: false } }, { code: null }],
                 }).catch(() => {});
             }
             throw error;

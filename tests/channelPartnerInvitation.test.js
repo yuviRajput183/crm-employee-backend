@@ -1552,5 +1552,109 @@ describe("Private Channel Partner Registration Links", () => {
             assert.equal(sendDiff.status, 409);
             assert.equal(sendDiff.data.message, "This mobile number is already registered with another Channel Partner.");
         });
+
+        it("frees orphaned draft Channel Partner when prior invitation is revoked/expired/exhausted, allowing registration on a new invitation", async () => {
+            const superAdmin = await createAuthUser({ isOwner: true });
+
+            const invOld = await request("/channel-partner-invitations", {
+                method: "POST",
+                headers: { Authorization: `Bearer ${superAdmin.token}` },
+                body: { expirationOption: "7_days", maxRegistrations: 1 },
+            });
+            const invOldId = invOld.data.data._id;
+            const tokenOld = invOld.data.data.registrationUrl.split("/cp-register/")[1];
+
+            const invNew = await request("/channel-partner-invitations", {
+                method: "POST",
+                headers: { Authorization: `Bearer ${superAdmin.token}` },
+                body: { expirationOption: "7_days", maxRegistrations: 1 },
+            });
+            const tokenNew = invNew.data.data.registrationUrl.split("/cp-register/")[1];
+
+            // User verifies mobile + email on old invitation (creates draft CP, not yet submitted)
+            const sOld = await request("/channel-partner-invitations/public/session", {
+                method: "POST",
+                body: { token: tokenOld },
+            });
+            const stOld = sOld.data.data.sessionToken;
+
+            await request("/channel-partner-invitations/public/otp/send", {
+                method: "POST",
+                headers: { "x-registration-session": stOld },
+                body: { channel: "mobile", purpose: "channel_partner_mobile", mobile: "9833333333" },
+            });
+            await request("/channel-partner-invitations/public/otp/verify", {
+                method: "POST",
+                headers: { "x-registration-session": stOld },
+                body: { channel: "mobile", purpose: "channel_partner_mobile", mobile: "9833333333", otp: lastWhatsappOtp.otp },
+            });
+            await request("/channel-partner-invitations/public/otp/send", {
+                method: "POST",
+                headers: { "x-registration-session": stOld },
+                body: { channel: "email", purpose: "channel_partner_email", mobile: "9833333333", email: "orphan@example.com" },
+            });
+            await request("/channel-partner-invitations/public/otp/verify", {
+                method: "POST",
+                headers: { "x-registration-session": stOld },
+                body: { channel: "email", purpose: "channel_partner_email", mobile: "9833333333", email: "orphan@example.com", otp: lastEmailOtp.otp },
+            });
+
+            // Revoke old invitation before user finishes registration
+            await request(`/channel-partner-invitations/${invOldId}/revoke`, {
+                method: "PATCH",
+                headers: { Authorization: `Bearer ${superAdmin.token}` },
+            });
+
+            // User opens new invitation and registers with same mobile + email -> should succeed cleanly
+            const sNew = await request("/channel-partner-invitations/public/session", {
+                method: "POST",
+                body: { token: tokenNew },
+            });
+            assert.equal(sNew.status, 201);
+            const stNew = sNew.data.data.sessionToken;
+
+            const mobSendNew = await request("/channel-partner-invitations/public/otp/send", {
+                method: "POST",
+                headers: { "x-registration-session": stNew },
+                body: { channel: "mobile", purpose: "channel_partner_mobile", mobile: "9833333333" },
+            });
+            assert.equal(mobSendNew.status, 200);
+            assert.equal(mobSendNew.data.existingChannelPartner, undefined);
+
+            const mobVerifyNew = await request("/channel-partner-invitations/public/otp/verify", {
+                method: "POST",
+                headers: { "x-registration-session": stNew },
+                body: { channel: "mobile", purpose: "channel_partner_mobile", mobile: "9833333333", otp: lastWhatsappOtp.otp },
+            });
+            assert.equal(mobVerifyNew.status, 200);
+
+            const emSendNew = await request("/channel-partner-invitations/public/otp/send", {
+                method: "POST",
+                headers: { "x-registration-session": stNew },
+                body: { channel: "email", purpose: "channel_partner_email", mobile: "9833333333", email: "orphan@example.com" },
+            });
+            assert.equal(emSendNew.status, 200);
+        });
+
+        it("rejects invalid expirationOption and handles comma-separated FRONTEND_URL", async () => {
+            const superAdmin = await createAuthUser({ isOwner: true });
+
+            const badOpt = await request("/channel-partner-invitations", {
+                method: "POST",
+                headers: { Authorization: `Bearer ${superAdmin.token}` },
+                body: { expirationOption: "99_years", expiresAt: new Date(Date.now() + 86_400_000).toISOString() },
+            });
+            assert.equal(badOpt.status, 400);
+            assert.equal(badOpt.data.code, "INVALID_EXPIRATION");
+
+            const origFrontendUrl = process.env.FRONTEND_URL;
+            process.env.FRONTEND_URL = "https://app.loansahayak.in,http://localhost:5173";
+            try {
+                const url = channelPartnerInvitationService.buildRegistrationUrl("a".repeat(64));
+                assert.equal(url, `https://app.loansahayak.in/cp-register/${"a".repeat(64)}`);
+            } finally {
+                process.env.FRONTEND_URL = origFrontendUrl;
+            }
+        });
     });
 });

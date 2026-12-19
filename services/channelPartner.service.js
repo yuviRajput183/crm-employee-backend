@@ -472,7 +472,12 @@ class ChannelPartnerService {
     }
     async verifyBank(req, res, next) {
         const { channelPartnerId } = req.params;
-        const { accountNumber, ifsc } = req.body;
+        let { accountNumber, ifsc } = req.body;
+
+        accountNumber = typeof accountNumber === "string" || typeof accountNumber === "number"
+            ? String(accountNumber).trim()
+            : "";
+        ifsc = typeof ifsc === "string" ? ifsc.trim().toUpperCase() : "";
 
         if (!accountNumber || !ifsc) {
             return next(ErrorResponse.badRequest("Account Number and IFSC Code are required."));
@@ -484,7 +489,6 @@ class ChannelPartnerService {
         }
 
         // Call Surepass API
-        /*
         let surepassResponse;
         try {
             surepassResponse = await surepassService.verifyBankAccount(accountNumber, ifsc);
@@ -493,45 +497,58 @@ class ChannelPartnerService {
             return next(ErrorResponse.internalServer("Bank verification service is temporarily unavailable. Please try again later."));
         }
 
-        if (!surepassResponse || !surepassResponse.data || surepassResponse.data.status !== "success") {
-            return next(ErrorResponse.badRequest("Bank account verification failed. Please check the details."));
+        if (
+            !surepassResponse ||
+            surepassResponse.success !== true ||
+            !surepassResponse.data
+        ) {
+            return next(ErrorResponse.badRequest(
+                surepassResponse?.message || "Bank account verification failed. Please check the details."
+            ));
         }
 
         const bankData = surepassResponse.data;
-        */
 
-        // Dummy data for testing
-        const bankData = {
-            account_exists: true,
-            full_name: "DUMMY TEST USER",
-            remarks: "Account is active (DUMMY)",
-            status: "success",
-            ifsc_details: {
-                bank_name: "DUMMY BANK LTD",
-                branch: "TEST BRANCH",
-                city: "TEST CITY",
-                state: "TEST STATE",
-                micr: "123456789",
-                contact: "1234567890",
-                address: "DUMMY ADDRESS, TEST CITY"
-            }
-        };
+        if (
+            String(bankData.status || "").toLowerCase() !== "success" ||
+            bankData.account_exists !== true
+        ) {
+            return next(ErrorResponse.badRequest(
+                bankData.remarks || surepassResponse.message || "Bank account verification failed. Please check the details."
+            ));
+        }
 
-        // Ensure name matches or at least save it
+        const ifscDetails = bankData.ifsc_details || {};
+
+        // Save verified bank details from Surepass response
         cp.bankDetails = {
+            clientId: bankData.client_id || "",
             accountNumber,
-            ifsc,
+            ifsc: ifscDetails.ifsc || ifsc,
             accountExists: bankData.account_exists,
-            fullName: bankData.full_name,
-            remarks: bankData.remarks,
+            upiId: bankData.upi_id ?? null,
+            fullName: bankData.full_name || "",
+            impsRefNo: bankData.imps_ref_no || "",
+            remarks: bankData.remarks || "",
             status: bankData.status,
-            bankName: bankData.ifsc_details?.bank_name,
-            branch: bankData.ifsc_details?.branch,
-            city: bankData.ifsc_details?.city,
-            state: bankData.ifsc_details?.state,
-            micr: bankData.ifsc_details?.micr,
-            contact: bankData.ifsc_details?.contact,
-            address: bankData.ifsc_details?.address,
+            bankName: ifscDetails.bank_name || ifscDetails.bank || "",
+            bank: ifscDetails.bank || ifscDetails.bank_name || "",
+            bankCode: ifscDetails.bank_code || "",
+            branch: ifscDetails.branch || "",
+            centre: ifscDetails.centre || "",
+            district: ifscDetails.district || "",
+            city: ifscDetails.city || "",
+            state: ifscDetails.state || "",
+            iso3166: ifscDetails.iso3166 || "",
+            swift: ifscDetails.swift ?? null,
+            micr: ifscDetails.micr || "",
+            contact: ifscDetails.contact || "",
+            address: ifscDetails.address || "",
+            imps: ifscDetails.imps ?? null,
+            rtgs: ifscDetails.rtgs ?? null,
+            neft: ifscDetails.neft ?? null,
+            upi: ifscDetails.upi ?? null,
+            micrCheck: ifscDetails.micr_check ?? null,
             verifiedAt: new Date()
         };
 
